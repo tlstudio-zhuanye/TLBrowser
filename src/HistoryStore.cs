@@ -156,7 +156,10 @@ internal static class HistoryStore
         {
             var json = JsonSerializer.Serialize(Items,
                 new JsonSerializerOptions { WriteIndented = false });
-            File.WriteAllText(FilePath, json, new UTF8Encoding(false));
+            // 先写临时文件再原子替换，避免写一半崩掉把历史文件整坏
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            File.Move(tmp, FilePath, overwrite: true);
             _dirty = false;
             _lastSave = Environment.TickCount64;
         }

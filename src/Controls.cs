@@ -35,6 +35,9 @@ internal static class Ui
 internal sealed class IconButton : Button
 {
     private readonly string _normalTip;
+    // 一个按钮只用一个 ToolTip。以前每次 SetTip（切语言时）都 new 一个，
+    // 旧的挂在控件上释放不了，几个按钮叠一堆实例，提示文字会重复弹。
+    private readonly ToolTip _tip = new();
 
     public IconButton(string glyph, string tip, float glyphSize = 11f)
     {
@@ -50,10 +53,16 @@ internal sealed class IconButton : Button
         TabStop = false;
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.Selectable, false);
-        new ToolTip().SetToolTip(this, tip);
+        _tip.SetToolTip(this, tip);
     }
 
-    public void SetTip(string tip) => new ToolTip().SetToolTip(this, tip);
+    public void SetTip(string tip) => _tip.SetToolTip(this, tip);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _tip.Dispose();
+        base.Dispose(disposing);
+    }
 
     /// <summary>刷新按钮在「加载中」时变成停止按钮。</summary>
     public string Glyph

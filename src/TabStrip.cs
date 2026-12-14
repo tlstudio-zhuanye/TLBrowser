@@ -89,6 +89,7 @@ internal sealed class TabStrip : Control
         var i = _tabs.IndexOf(tab);
         _tabs.Remove(tab);
         if (_hoverIndex == i) _hoverIndex = -1;
+        else if (_hoverIndex > i) _hoverIndex--;   // 后面的标签左移一格，悬停要跟着走
         ClampScroll();
         Invalidate();
     }

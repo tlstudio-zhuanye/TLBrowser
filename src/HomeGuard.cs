@@ -498,7 +498,9 @@ internal static class HomeGuard
             using var key = Registry.CurrentUser.OpenSubKey(IePolicy, writable: true);
             if (key is not null)
             {
-                foreach (var name in new[] { "HomePage", "SearchScopes", "Programs", "Connections" })
+                // 只清主页/搜索锁定策略。Programs、Connections 是「默认程序 / 连接」的
+                // 锁定位，跟主页劫持无关，删了会误伤企业合法配置。
+                foreach (var name in new[] { "HomePage", "SearchScopes" })
                 {
                     var cur = key.GetValue(name);
                     if (cur is null) continue;

@@ -94,6 +94,9 @@ internal sealed class ToolContext
     /// <summary>切当前标签的脚本开关。</summary>
     public Action<bool> SetScriptEnabled { get; init; } = _ => { };
 
+    /// <summary>取当前标签是否已禁止脚本（供「再点一次恢复」用）。</summary>
+    public Func<bool> ScriptDisabled { get; init; } = () => false;
+
     /// <summary>切当前标签的图片开关。</summary>
     public Action<bool> SetImagesEnabled { get; init; } = _ => { };
 
@@ -103,6 +106,13 @@ internal sealed class ToolContext
     /// <summary>广告拦截开关（读写）。</summary>
     public Func<bool> AdBlockOn { get; init; } = () => true;
     public Action<bool> SetAdBlock { get; init; } = _ => { };
+
+    /// <summary>调出当前页的打印对话框。</summary>
+    public Action Print { get; init; } = () => { };
+
+    /// <summary>读写当前页缩放（1.0 = 100%）。</summary>
+    public Func<double> GetZoom { get; init; } = () => 1.0;
+    public Action<double> SetZoom { get; init; } = _ => { };
 }
 
 /// <summary>
@@ -200,7 +210,7 @@ internal static class ToolBox
         yield return Page("web.shotfull", (s, c) => Shot(s, c, full: true));
         yield return New("web.print", CatWeb, ToolKind.Instant, (_, c) =>
         {
-            c.OpenTab(""); // 占位：由 BrowserForm 接管的动作
+            c.Print();
             return Task.FromResult("");
         });
         yield return Page("web.pdf", (_, c) => ExportPdf(c));
@@ -228,11 +238,14 @@ internal static class ToolBox
             return md;
         });
         yield return Page("web.copytext", (_, c) => c.PageText());
-        yield return New("web.find", CatWeb, ToolKind.Instant, (_, c) =>
+        yield return New("web.find", CatWeb, ToolKind.Input, async (s, c) =>
         {
-            // 键盘路由里的 Ctrl+F 也是这条路
-            c.RunScript("window.find&&window.find('',false,false,true)");
-            return Task.FromResult("");
+            var kw = (s ?? "").Trim();
+            if (kw.Length == 0) return Lang.T("web.findNeed");
+            // ExecuteScriptAsync 把返回值 JSON 编码：bool true 回来的是 "true"
+            var js = "!!(window.find&&window.find(" + JsonSerializer.Serialize(kw) + ",false,false,true))";
+            var raw = await c.RunScript(js);
+            return raw.Trim() == "true" ? Lang.T("web.findHit", kw) : Lang.T("web.findMiss", kw);
         });
         yield return Page("web.source", (_, c) => ViewSource(c));
         yield return Page("web.headers", (_, c) => ResponseHeaders(c));
@@ -240,8 +253,10 @@ internal static class ToolBox
         yield return Page("web.dark", (_, c) => InjectStyle(c, DarkCss, "web.darkOn"));
         yield return New("web.nojs", CatWeb, ToolKind.Instant, (_, c) =>
         {
-            c.SetScriptEnabled(false);
-            c.Info(Lang.T("toolbox.doneTitle"), Lang.T("web.nojsDone"));
+            var now = c.ScriptDisabled();
+            c.SetScriptEnabled(!now);
+            c.Info(Lang.T("toolbox.doneTitle"),
+                now ? Lang.T("web.nojsBack") : Lang.T("web.nojsDone"));
             return Task.FromResult("");
         });
         yield return New("web.noimg", CatWeb, ToolKind.Instant, (_, c) =>
@@ -262,11 +277,19 @@ internal static class ToolBox
         });
         yield return New("web.zoom100", CatWeb, ToolKind.Instant, (_, c) =>
         {
-            c.RunScript("void 0");
+            c.SetZoom(1.0);
             return Task.FromResult("");
         });
-        yield return New("web.zoomin", CatWeb, ToolKind.Instant, (_, _) => Task.FromResult(""));
-        yield return New("web.zoomout", CatWeb, ToolKind.Instant, (_, _) => Task.FromResult(""));
+        yield return New("web.zoomin", CatWeb, ToolKind.Instant, (_, c) =>
+        {
+            c.SetZoom(Math.Clamp(c.GetZoom() + 0.1, 0.25, 4.0));
+            return Task.FromResult("");
+        });
+        yield return New("web.zoomout", CatWeb, ToolKind.Instant, (_, c) =>
+        {
+            c.SetZoom(Math.Clamp(c.GetZoom() - 0.1, 0.25, 4.0));
+            return Task.FromResult("");
+        });
         yield return Page("web.seltext", async (_, c) =>
         {
             var raw = await c.RunScript("window.getSelection?String(window.getSelection()):''");
@@ -318,8 +341,9 @@ internal static class ToolBox
         yield return New("text.swap", CatText, ToolKind.Input, (s, _) => Task.FromResult(SwapCase(s)));
         yield return New("text.camel2snake", CatText, ToolKind.Input, (s, _) => Task.FromResult(CamelToSnake(s)));
         yield return New("text.snake2camel", CatText, ToolKind.Input, (s, _) => Task.FromResult(SnakeToCamel(s)));
+        // 用 Join 而不是 Aggregate：全是空白行时 Aggregate 空序列会抛 InvalidOperationException
         yield return New("text.noblank", CatText, ToolKind.Input, (s, _) => Task.FromResult(
-            Lines(s).Where(l => l.Trim().Length > 0).Aggregate((a, b) => a + "\n" + b)));
+            string.Join("\n", Lines(s).Where(l => l.Trim().Length > 0))));
         yield return New("text.trim", CatText, ToolKind.Input, (s, _) => Task.FromResult(
             string.Join("\n", Lines(s).Select(l => l.Trim()))));
         yield return New("text.nospace", CatText, ToolKind.Input, (s, _) => Task.FromResult(
@@ -497,7 +521,7 @@ internal static class ToolBox
             if (v.Contains('-'))
             {
                 var r = v.Split('-');
-                return r[0] + " 到 " + DowName(r[1]);
+                return DowName(r[0]) + " 到 " + DowName(r[1]);
             }
             return DowName(v);
         }
@@ -533,7 +557,8 @@ internal static class ToolBox
                 var i = kv.IndexOf('=');
                 var k = i < 0 ? kv : kv[..i];
                 var v = i < 0 ? "" : kv[(i + 1)..];
-                lines.Add("参数  " + Uri.UnescapeDataString(k) + " = " + Uri.UnescapeDataString(v));
+                // query 按 application/x-www-form-urlencoded 语义：+ 代表空格
+                lines.Add("参数  " + Uri.UnescapeDataString(k.Replace("+", " ")) + " = " + Uri.UnescapeDataString(v.Replace("+", " ")));
             }
         }
         else lines.Add("参数  （无）");
@@ -667,17 +692,20 @@ internal static class ToolBox
 
         if (max < min) (min, max) = (max, min);
         if (max - min > int.MaxValue - 2) return Lang.T("rand.bad");
-        var lo = (int)min;
-        var hi = (int)max;
-        var span = (long)hi - lo + 1;
+        var span = max - min + 1;                 // long，别塞进 int
         var unique = span >= count;
 
-        var res = new List<int>();
-        var seen = new HashSet<int>();
+        var res = new List<long>();
+        var seen = new HashSet<long>();
         var guard = 0;
         while (res.Count < count && guard++ < count * 200 + 500)
         {
-            var v = RandomNumberGenerator.GetInt32(lo, hi + 1);
+            // GetInt32 上界排他；以前直接传 hi+1，max=int.MaxValue 时溢出成负上界抛异常。
+            // span 已在上面限死 <= int.MaxValue-2，这里重新取 0..span-1 的偏移就安全。
+            var offset = span <= int.MaxValue
+                ? RandomNumberGenerator.GetInt32(0, (int)span)
+                : (long)RandomNumberGenerator.GetInt32(0, int.MaxValue) * span / int.MaxValue;
+            var v = min + offset;
             if (unique && !seen.Add(v)) continue;
             res.Add(v);
         }
@@ -804,9 +832,14 @@ internal static class ToolBox
             _ => (long)Math.Pow(2, 32 - prefix) - 2
         };
         sb.AppendLine(Lang.T("subnet.hosts") + "  " + hosts);
-        sb.AppendLine(Lang.T("subnet.usable") + "  " + (hosts <= 2
-            ? Lang.T("subnet.noUsable")
-            : UIntToIp(net + 1) + " - " + UIntToIp(bcast - 1)));
+        // /30 有 2 个可用地址（net+1 ~ bcast-1），/31 点对点两端都可用，/32 就是它自己
+        var usable = prefix switch
+        {
+            32 => UIntToIp(net).ToString(),
+            31 => UIntToIp(net) + " - " + UIntToIp(bcast),
+            _ => UIntToIp(net + 1) + " - " + UIntToIp(bcast - 1)
+        };
+        sb.AppendLine(Lang.T("subnet.usable") + "  " + usable);
         return sb.ToString().TrimEnd();
     }
 
@@ -931,11 +964,13 @@ internal static class ToolBox
         {
             var a = nets[i];
             var b = nets[j];
+            // 包含关系必须比掩码长度：/16 的地址段比 /24 大，反过来才对。
+            // 光比 Net 会把「10.0.0.0/16 落在 10.0.0.5/24 里」这种反了的也说成包含。
             if ((a.Net & b.Mask) == b.Net && (b.Net & a.Mask) == a.Net && a.Mask == b.Mask)
                 sb.AppendLine(Lang.T("cidr.same", a.Text, b.Text));
-            else if ((a.Net & b.Mask) == b.Net)
+            else if (a.Mask >= b.Mask && (a.Net & b.Mask) == b.Net)
                 sb.AppendLine(Lang.T("cidr.aInB", a.Text, b.Text));
-            else if ((b.Net & a.Mask) == a.Net)
+            else if (b.Mask >= a.Mask && (b.Net & a.Mask) == a.Net)
                 sb.AppendLine(Lang.T("cidr.bInA", a.Text, b.Text));
         }
 
@@ -1243,7 +1278,7 @@ internal static class ToolBox
     }
 
     private static string ShowInvisible(string s) =>
-        s.Replace("\r\n", "⏎\n").Replace("\n", "⏎\n");
+        s.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "⏎\n");
 
     // ────────────────────────── 网页 / 浏览实现 ──────────────────────────
 
@@ -1416,10 +1451,10 @@ internal static class ToolBox
 
         if (!c.Confirm(Lang.T("toolbox.confirmTitle"), Lang.T("web.clearSiteAsk", host))) return "";
 
-        await c.RunScript("try{localStorage.clear()}catch(e){}" +
-                          "try{sessionStorage.clear()}catch(e){}" +
-                          "try{indexedDB.databases&&indexedDB.databases().then(function(d){" +
-                          "d.forEach(function(x){indexedDB.deleteDatabase(x.name)})})}catch(e){}");
+        // 文案承诺清 Cookie，但 JS 删不掉 HttpOnly 的 —— 必须走原生接口。
+        // ClearSiteData 里 Cookie / localStorage / IndexedDB / 缓存 / SW 全清，
+        // 而且脚本是 async IIFE，会等数据库删除完成再返回，不会被随后的 Reload 打断。
+        await c.ClearSiteData();
         c.Reload();
         return Lang.T("web.clearSiteDone", host);
     }
@@ -1539,7 +1574,7 @@ internal static class ToolBox
     {
         var idx = raw.IndexOf('\n');
         if (idx < 0) return Lang.T("affix.needTwo");
-        var affix = raw[..idx];
+        var affix = raw[..idx].TrimEnd('\r');
         var body = raw[(idx + 1)..];
         var lines = Lines(body).Select(l => prefix ? affix + l : l + affix);
         return string.Join("\n", lines);

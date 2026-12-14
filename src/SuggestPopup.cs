@@ -97,13 +97,21 @@ internal sealed class SuggestPopup : Form
 
         var x = Math.Min(anchor.Left, Math.Max(screen.Left, screen.Right - width));
 
-        SetBounds(x, y, width, height);
+        // 每敲一个字都会走到这。位置/尺寸没变就别 SetBounds —— 那会触发
+        // 一整套布局 + 重绘，高频输入时主线程被拖死。
+        if (Bounds.X != x || Bounds.Y != y || Bounds.Width != width || Bounds.Height != height)
+            SetBounds(x, y, width, height);
 
+        // Region 是 GDI 对象，旧的不 Dispose 就会一直占句柄。
+        // 每键泄漏两个句柄（Region + GraphicsPath），几百字就能把界面拖到卡死。
+        var old = Region;
         try
         {
-            Region = new Region(Ui.Rounded(new Rectangle(0, 0, width, height), Radius));
+            using var path = Ui.Rounded(new Rectangle(0, 0, width, height), Radius);
+            Region = new Region(path);
         }
         catch { }
+        old?.Dispose();
 
         if (!Visible) Show();
         Invalidate();
@@ -131,9 +139,8 @@ internal sealed class SuggestPopup : Form
     public void Commit()
     {
         var row = Current;
-        if (row is null) return;
-        Dismiss();
-        Chosen?.Invoke(row);
+        Dismiss();                       // 没有选中项也要收起，否则 Enter 像卡住
+        if (row is not null) Chosen?.Invoke(row);
     }
 
     // ────────────────────────────── 绘制 ──────────────────────────────
@@ -202,7 +209,8 @@ internal sealed class SuggestPopup : Form
         }
 
         using var border = new Pen(Brand.ChromeLine, 1f);
-        g.DrawPath(border, Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Radius));
+        using var shape = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Radius);
+        g.DrawPath(border, shape);
     }
 
     // ────────────────────────────── 鼠标 ──────────────────────────────

@@ -104,19 +104,34 @@ internal static class UpdateCheck
         var n = Math.Max(pa.Length, pb.Length);
         for (var i = 0; i < n; i++)
         {
-            var x = i < pa.Length ? pa[i] : 0;
-            var y = i < pb.Length ? pb[i] : 0;
+            var x = i < pa.Length ? pa[i].Num : 0;
+            var y = i < pb.Length ? pb[i].Num : 0;
             if (x != y) return x > y ? 1 : -1;
+            // 数字相同：带预发布标记（-beta/-rc 等）的算更低
+            var xPre = i < pa.Length && pa[i].Pre;
+            var yPre = i < pb.Length && pb[i].Pre;
+            if (xPre != yPre) return xPre ? -1 : 1;
         }
         return 0;
     }
 
-    private static int[] Parts(string v)
+    private readonly record struct VerPart(int Num, bool Pre);
+
+    private static VerPart[] Parts(string v)
     {
-        var segs = (v ?? "").Split('.');
-        var arr = new int[segs.Length];
+        var s = (v ?? "").Trim();
+        if (s.StartsWith('v') || s.StartsWith('V')) s = s[1..];
+        var segs = s.Split('.');
+        var arr = new VerPart[segs.Length];
         for (var i = 0; i < segs.Length; i++)
-            int.TryParse(segs[i], out arr[i]);
+        {
+            var seg = segs[i];
+            var k = 0;
+            while (k < seg.Length && char.IsDigit(seg[k])) k++;
+            int.TryParse(seg.AsSpan(0, k), out var num);
+            // 段里除数字外还有别的字符 → 预发布标记
+            arr[i] = new VerPart(num, k < seg.Length);
+        }
         return arr;
     }
 }

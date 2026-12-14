@@ -76,6 +76,15 @@ internal sealed class BrowserForm : Form
     /// <summary>用户是否已经对地址栏表达过意图（点了它 / 打了字 / 按了 Ctrl+L）。</summary>
     private bool _suggestArmed;
 
+    /// <summary>
+    /// 地址栏联想防抖：每敲一个字都同步重建下拉（算历史 + SetBounds + 换 Region + 重绘），
+    /// 快速输入时会把 UI 线程拖死。改成停手 90ms 再算一次，中间的字直接跳过。
+    /// </summary>
+    private readonly System.Windows.Forms.Timer _suggestTimer = new() { Interval = 90 };
+
+    /// <summary>程序自己改地址栏文本时不许弹联想（导航切页会触发 TextChanged）。</summary>
+    private bool _suppressSuggest;
+
     private readonly AddressBar _addrBar = new();
     private readonly IconButton _btnBack = new("\uE72B", Lang.T("tip.back"), 12f);
     private readonly IconButton _btnForward = new("\uE72A", Lang.T("tip.forward"), 12f);
@@ -180,10 +189,23 @@ internal sealed class BrowserForm : Form
 
         // 启动时地址栏会被程序自动聚焦一次，那时不该弹下拉——什么都没做就先糊一屏建议很吵。
         // 所以攒一个「武装」标记：用户真的点了地址栏、开始打字，或者按了 Ctrl+L 才允许弹。
-        _addrBar.Input.TextChanged += (_, _) => { if (_addrBar.Input.Focused) _suggestArmed = true; RefreshSuggest(); };
+        _suggestTimer.Tick += (_, _) => { _suggestTimer.Stop(); RefreshSuggest(); };
+        _addrBar.Input.TextChanged += (_, _) =>
+        {
+            if (_suppressSuggest) return;                 // 程序改的文本（导航切页）不算打字
+            if (!_addrBar.Input.Focused) return;
+            _suggestArmed = true;
+            _suggestTimer.Stop();                         // 重新计时：停手 90ms 才算一次输入
+            _suggestTimer.Start();
+        };
         _addrBar.UserClicked += () => _suggestArmed = true;
         _addrBar.Input.GotFocus += (_, _) => RefreshSuggest();
-        _addrBar.Input.LostFocus += (_, _) => _suggest.Dismiss();
+        _addrBar.Input.LostFocus += (_, _) =>
+        {
+            _suggestTimer.Stop();
+            _suggestArmed = false;                        // Esc / 失焦后不能又被 TextChanged 弹回来
+            _suggest.Dismiss();
+        };
 
         // 窗口一动下拉的位置就过期了，直接收起来比跟着飞过去更省事也更不容易出错
         Resize += (_, _) => { _suggest.Dismiss(); LayoutChrome(); };
@@ -455,8 +477,14 @@ internal sealed class BrowserForm : Form
         if (!_addrBar.Input.Focused)
         {
             var url = _current.Address;
-            _addrBar.Input.Text = _current.IsHomePage || string.IsNullOrEmpty(url) ? "" : url;
-            _addrBar.Input.SelectionStart = _addrBar.Input.TextLength;
+            // 程序自己改文本不许弹联想，也不许把上次打字攒的「武装」状态带走
+            _suppressSuggest = true;
+            try
+            {
+                _addrBar.Input.Text = _current.IsHomePage || string.IsNullOrEmpty(url) ? "" : url;
+                _addrBar.Input.SelectionStart = _addrBar.Input.TextLength;
+            }
+            finally { _suppressSuggest = false; }
         }
 
         var isHttps = _current.Address.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
@@ -664,6 +692,10 @@ internal sealed class BrowserForm : Form
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2) == DialogResult.Yes,
         SetScriptEnabled = on => _current?.SetScriptEnabled(on),
+        ScriptDisabled = () => _current?.ScriptDisabled() ?? false,
+        Print = () => _current?.Print(),
+        GetZoom = () => _current?.ZoomFactor ?? 1.0,
+        SetZoom = z => _current?.SetZoom(z),
         SetImagesEnabled = on => _current?.SetImagesEnabled(on),
         ImagesDisabled = () => _current?.ImagesDisabled ?? false,
         AdBlockOn = () => Safety.AdBlock,
@@ -952,6 +984,8 @@ internal sealed class BrowserForm : Form
                 case Keys.Enter:
                     _suggest.Commit(); e.Handled = e.SuppressKeyPress = true; return;
                 case Keys.Escape:
+                    _suggestTimer.Stop();
+                    _suggestArmed = false;                // 关掉后打字不该又弹回来
                     _suggest.Dismiss(); e.Handled = e.SuppressKeyPress = true; return;
             }
         }

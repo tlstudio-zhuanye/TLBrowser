@@ -376,6 +376,18 @@ internal sealed class KioskForm : Form
 
     private void DisableKiosk()
     {
+        // 纵深防御：关闭企业模式必须先解锁，别只靠「按钮没显示」
+        if (!_unlocked)
+        {
+            if (!Kiosk.Verify(_txtPass.Text))
+            {
+                Warn(Lang.T("kiosk.badPass"));
+                return;
+            }
+            _unlocked = true;
+            RefreshState();
+            return;
+        }
         Kiosk.Disable();
         SettingsChanged = true;
         Info(Lang.T("kiosk.disabled"));

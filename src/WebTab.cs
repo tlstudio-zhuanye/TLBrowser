@@ -211,8 +211,9 @@ internal abstract class WebTab : UserControl
         int cookies = 0;
         try
         {
-            var host = new Uri(core.Source).Host;
-            var list = await core.CookieManager.GetCookiesAsync(host);
+            // GetCookiesAsync 收的是**完整 URI**，不是裸主机名。
+            // 传 host 会一个都匹配不到 —— 「重置免费次数」看着成功，其实 Cookie 没动。
+            var list = await core.CookieManager.GetCookiesAsync(core.Source);
             foreach (var ck in list)
             {
                 try { core.CookieManager.DeleteCookie(ck); cookies++; } catch { }
@@ -353,15 +354,23 @@ internal abstract class WebTab : UserControl
         catch { return json; }
     }
 
-    /// <summary>切内核的脚本开关（工具箱里「禁止网页脚本」用）。</summary>
+    /// <summary>切内核的脚本开关（工具箱里「禁止网页脚本」用）。改动后必须重新加载才生效。</summary>
     public void SetScriptEnabled(bool on)
     {
         try
         {
             if (ActiveView?.CoreWebView2 is not { } c) return;
             c.Settings.IsScriptEnabled = on;
+            ReloadNow();
         }
         catch { }
+    }
+
+    /// <summary>当前是否已禁止脚本（工具箱做「再点一次恢复」用）。</summary>
+    public bool ScriptDisabled()
+    {
+        try { return ActiveView?.CoreWebView2?.Settings.IsScriptEnabled == false; }
+        catch { return false; }
     }
 
     /// <summary>
@@ -516,7 +525,12 @@ internal abstract class WebTab : UserControl
                 using var ms = new MemoryStream();
                 await stream.CopyToAsync(ms);
                 ms.Position = 0;
-                Favicon = Image.FromStream(ms);
+                // GDI+ 会延迟读流，流一关 Image 就失效；必须拷成独立的 Bitmap。
+                // 旧的也要释放，否则每次站点图标变化都漏一张图。
+                using var img = Image.FromStream(ms);
+                var old = Favicon;
+                Favicon = new Bitmap(img);
+                old?.Dispose();
                 RaiseChanged();
             }
             catch { }
@@ -567,7 +581,7 @@ internal abstract class WebTab : UserControl
 
         // 放在安全模块之后订阅：这样新标签页的响应是最后写入的，
         // 即便哪天拦截规则误伤到本站，也保证主页一定出得来（绝不白屏）。
-        InstallSafety(core);
+        InstallSafety(core, view);
         InstallHomeHost(core);
     }
 
@@ -791,7 +805,7 @@ internal abstract class WebTab : UserControl
     /// <summary>
     /// 装上本浏览器的四道防护。全部挂在 CoreWebView2 上，不需要额外的进程或驱动。
     /// </summary>
-    private void InstallSafety(CoreWebView2 core)
+    private void InstallSafety(CoreWebView2 core, WebView2 view)
     {
         InstallAdBlock(core);
         InstallPermissionGuard(core);
@@ -845,9 +859,17 @@ internal abstract class WebTab : UserControl
 
                 if (!Safety.AdBlock) return;
 
-                // 顶层文档放行。子框架（iframe）才参与拦截——很多广告就是 iframe。
-                if (e.ResourceContext == CoreWebView2WebResourceContext.Document &&
-                    string.Equals(uri, _topLevelUri, StringComparison.OrdinalIgnoreCase)) return;
+                // 顶层文档永远放行——这条是硬规矩，宁可少拦一个广告位也绝不能白屏。
+                // 用**这个 webview 自己的 Source** 比对，不用共享的 _topLevelUri：
+                // 双站/分屏有两个 view，共用一个字段会让左页的地址被右页覆盖，
+                // 于是右页的真主文档和字段对不上，被当成 iframe 拦掉 → 点开一片白。
+                if (e.ResourceContext == CoreWebView2WebResourceContext.Document)
+                {
+                    var top = core.Source;
+                    if (string.IsNullOrEmpty(top) ||
+                        string.Equals(uri, top, StringComparison.OrdinalIgnoreCase) ||
+                        top.StartsWith("https://tlstudio.invalid/", StringComparison.OrdinalIgnoreCase)) return;
+                }
 
                 if (!Safety.ShouldBlock(uri)) return;
 

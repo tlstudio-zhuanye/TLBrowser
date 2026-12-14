@@ -106,7 +106,14 @@ internal static class Kiosk
 
         // 浏览器内部页（新标签页 / about:blank）不属于「跑出去」
         if (url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return true;
-        if (url.StartsWith(HomePage.Origin, StringComparison.OrdinalIgnoreCase)) return true;
+
+        // 内部起始页必须**精确按 host 比**。以前用裸 StartsWith(Origin)，
+        // https://tlstudio.invalid.evil.com/ 和 https://tlstudio.invalid@evil.com/
+        // 都会被当成内部页放行 —— 企业模式直接被绕过去。
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u) &&
+            string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(u.Host, "tlstudio.invalid", StringComparison.OrdinalIgnoreCase))
+            return true;
 
         if (!TrySplit(url, out var host, out var port)) return false;
         if (allowed is null) return false;
