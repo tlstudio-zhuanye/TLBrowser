@@ -55,35 +55,53 @@ internal static class HomeGuard
     /// <summary>本程序认识的启动开关，除此之外的参数一律不算数。</summary>
     private static readonly string[] KnownSwitches = { "--dual", "--nosplash", "--guard" };
 
-    /// <summary>本次运行的记录（GuardForm 直接读它来展示）。</summary>
-    public static List<GuardEvent> Session { get; } = new();
+    // 守护自检现在跑在后台线程，而 GuardForm 会在 UI 线程读这两个列表 ——
+    // 普通 List 并发读写会抛「集合已被修改」，所以统一走 Gate 加锁。
+    private static readonly object Gate = new();
 
-    public static int HandledCount => Session.Count(e => e.Handled);
-    public static int ReportCount => Session.Count(e => !e.Handled);
+    /// <summary>本次运行的记录（GuardForm 通过 SnapshotSession() 读快照来展示）。</summary>
+    private static readonly List<GuardEvent> SessionList = new();
+
+    public static List<GuardEvent> SnapshotSession()
+    {
+        lock (Gate) return new List<GuardEvent>(SessionList);
+    }
+
+    public static int HandledCount { get { lock (Gate) return SessionList.Count(e => e.Handled); } }
+    public static int ReportCount { get { lock (Gate) return SessionList.Count(e => !e.Handled); } }
 
     /// <summary>系统层面的只读检查结果（和 Session 分开存，避免混进「已处理」计数）。</summary>
-    public static List<GuardEvent> SystemChecks { get; } = new();
+    private static readonly List<GuardEvent> SystemCheckList = new();
+
+    public static List<GuardEvent> SnapshotSystemChecks()
+    {
+        lock (Gate) return new List<GuardEvent>(SystemCheckList);
+    }
 
     /// <summary>系统检查里「确实需要处理」的条数，用来决定盾牌要不要变告警色。</summary>
-    public static int AttentionCount => SystemChecks.Count(e => e.Attention);
+    public static int AttentionCount { get { lock (Gate) return SystemCheckList.Count(e => e.Attention); } }
 
     // ────────────────────────────── 记录 ──────────────────────────────
 
     public static void Log(GuardKind kind, string item, string detail, bool handled)
     {
         var e = new GuardEvent { Kind = kind, Item = item, Detail = detail, Handled = handled };
-        Session.Add(e);
-        try
+        lock (Gate)
         {
-            File.AppendAllText(Brand.GuardLogPath,
-                $"[{e.Time:yyyy-MM-dd HH:mm:ss}] {e.KindText} | {e.Item} | {e.Detail} | {e.StatusText}\r\n",
-                new UTF8Encoding(false));
+            SessionList.Add(e);
+            try
+            {
+                File.AppendAllText(Brand.GuardLogPath,
+                    $"[{e.Time:yyyy-MM-dd HH:mm:ss}] {e.KindText} | {e.Item} | {e.Detail} | {e.StatusText}\r\n",
+                    new UTF8Encoding(false));
+            }
+            catch { }
         }
-        catch { }
     }
 
-    private static void Note(string category, string item, string detail, bool attention, string extra = "") =>
-        SystemChecks.Add(new GuardEvent
+    private static void Note(string category, string item, string detail, bool attention, string extra = "")
+    {
+        var e = new GuardEvent
         {
             Kind = GuardKind.System,
             Category = category,
@@ -91,7 +109,9 @@ internal static class HomeGuard
             Detail = detail,
             Attention = attention,
             Extra = extra
-        });
+        };
+        lock (Gate) SystemCheckList.Add(e);
+    }
 
     // ────────────────────────────── 1. 启动参数白名单 ──────────────────────────────
 
@@ -370,7 +390,7 @@ internal static class HomeGuard
     /// </summary>
     public static void ScanSystem()
     {
-        SystemChecks.Clear();
+        lock (Gate) SystemCheckList.Clear();
 
         var startPage = ReadReg(Registry.CurrentUser, IeMain, "Start Page");
         var searchPage = ReadReg(Registry.CurrentUser, IeMain, "Search Page");

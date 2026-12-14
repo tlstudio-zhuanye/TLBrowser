@@ -62,10 +62,24 @@ internal static class Program
             splash.Update();
         }
 
-        // 主页守护自检放在动画背后跑，不额外拖慢启动观感
-        RunGuardChecks();
-
         var main = new BrowserForm(startUrl, dual, openGuard);
+
+        // 主页守护自检改到主窗口「显示之后」再在后台线程跑。
+        // HealShortcuts 要遍历开始菜单里所有 .lnk（逐个走 COM 解析）、ScanSystem 要扫注册表，
+        // 同步跑会把启动堵七八秒——splash 都来不及绘制，用户双击后只看到 Edge 进程在后台跑，
+        // 以为程序没起来。守护晚几百毫秒跑没有任何影响。
+        main.Shown += (_, _) =>
+        {
+            // 用独立 STA 线程：HealShortcuts 要经 WScript.Shell 这个 COM 组件解析快捷方式，
+            // 线程池是 MTA，容易出问题。
+            var t = new System.Threading.Thread(RunGuardChecks)
+            {
+                IsBackground = true,
+                Name = "guard-check"
+            };
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+        };
         if (splash is not null)
         {
             splash.FormClosed += (_, _) =>

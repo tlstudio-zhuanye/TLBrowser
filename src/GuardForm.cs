@@ -182,7 +182,7 @@ internal sealed class GuardForm : Form
     {
         _lvGuard.BeginUpdate();
         _lvGuard.Items.Clear();
-        foreach (var e in HomeGuard.Session) _lvGuard.Items.Add(GuardRow(e));
+        foreach (var e in HomeGuard.SnapshotSession()) _lvGuard.Items.Add(GuardRow(e));
         if (_lvGuard.Items.Count == 0)
         {
             var idle = new ListViewItem(new[] { "—", Lang.T("guard.statusOk"), "—", Lang.T("guard.idle") });
@@ -193,7 +193,7 @@ internal sealed class GuardForm : Form
 
         _lvSystem.BeginUpdate();
         _lvSystem.Items.Clear();
-        foreach (var e in HomeGuard.SystemChecks) _lvSystem.Items.Add(SystemRow(e));
+        foreach (var e in HomeGuard.SnapshotSystemChecks()) _lvSystem.Items.Add(SystemRow(e));
         _lvSystem.EndUpdate();
 
         var attention = HomeGuard.AttentionCount;
