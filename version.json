@@ -1,7 +1,7 @@
 {
-  "version": "1.1.12",
-  "url": "https://github.com/tlstudio-zhuanye/TLBrowser/releases/download/v1.1.12/TLBrowser.exe",
-  "page": "https://tlstudio.cn/llq.html",
-  "notes": "这一版只干一件事：把**双击之后要等很久窗口才出来**的问题修掉。\n\n以前双击图标，主窗口要七八秒才出现，中间屏幕上什么都没有，只剩任务管理器里几个进程在跑，很容易以为程序没启动、反复双击。\n\n原因是启动时同步做了一次「主页守护自检」——要逐个解析开始菜单里的快捷方式、还要扫注册表，这些活儿把界面线程堵住了，启动动画根本来不及画。\n\n现在改成窗口先出来，守护自检挪到后台线程慢慢跑。实测窗口出现时间从 8 秒降到 **2.5 秒**。自检结果、修复动作一点没少，守护页里照样能看到。\n\n顺带把守护数据改成加锁快照读取，后台写、界面读不会再抢同一份列表。\n\n四个自检闸门全绿（27/24/25/113 条）。",
-  "publishedAt": "2026-12-14"
+  "version": "1.1.13",
+  "url": "https://github.com/tlstudio-zhuanye/TLBrowser/releases/download/v1.1.13/TLBrowser.exe",
+  "page": "https://tlstudio.cn/#/p/browser",
+  "notes": "修了一个跳转链接：更新弹窗里点「打开下载页」，以前跳的 tlstudio.cn/llq.html 已经下线，会直接 404 找不到页面。\n\n现在改成跳官网的浏览器条目页，直链下载走 Cloudflare R2，不再跳蓝奏云。\n\n如果你之前点「下载」看到的是蓝奏云，是官网页面被别的改动覆盖回旧版了；这次已经回切到 R2 直链，并给发布脚本加了守门——官网首页里再出现蓝奏云或旧版本号，发布终检直接报错。\n\n四个自检闸门全绿（27/24/25/113 条）。",
+  "publishedAt": "2026-12-16"
 }
