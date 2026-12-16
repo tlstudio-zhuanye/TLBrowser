@@ -833,7 +833,7 @@ internal sealed class BrowserForm : Form
 
     private static void OpenUpdateUrl(UpdateInfo info)
     {
-        // 点「打开下载页」统一跳官网下载页（官网里是蓝奏云 + GitHub 双下载）
+        // 点「打开下载页」跳官网的浏览器条目（首页 + hash 路由；旧的 llq.html 已下线会 404）
         _ = info;
         try { Process.Start(new ProcessStartInfo(Brand.UpdatePageUrl) { UseShellExecute = true }); }
         catch { }

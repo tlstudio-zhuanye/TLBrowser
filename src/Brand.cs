@@ -7,7 +7,7 @@ namespace TLBrowser;
 internal static class Brand
 {
     public const string AppName = "TL 浏览器";
-    public const string AppVersion = "1.1.12";
+    public const string AppVersion = "1.1.13";
     public const string Company = "TLSTUDIO";
 
     public const string SiteTl = "https://tlstudio.cn";
@@ -25,9 +25,9 @@ internal static class Brand
     public const string UpdateManifestUrlAlt =
         "https://raw.githubusercontent.com/tlstudio-zhuanye/TLBrowser/main/version.json";
 
-    /// <summary>点「打开下载页」跳的官网下载页（tlstudio.cn 上的浏览器页面）。</summary>
+    /// <summary>点「打开下载页」跳的官网页面（站点首页已合并所有产品页，用 hash 路由定位浏览器条目）。</summary>
     public const string UpdatePageUrl =
-        "https://tlstudio.cn/llq.html";
+        "https://tlstudio.cn/#/p/browser";
 
     public static readonly Color Blue = Color.FromArgb(0x1D, 0x9C, 0xD8);
     public static readonly Color BlueDark = Color.FromArgb(0x14, 0x7F, 0xB4);

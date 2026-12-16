@@ -200,7 +200,7 @@ def announce(version: str, url: str, notes: str, dry: bool) -> None:
         log("      [dry] 会 POST %s/admin set_update %s" % (API, version))
         return
     payload = {"action": "set_update", "version": version, "url": url,
-               "page": "https://tlstudio.cn/llq.html", "notes": notes}
+               "page": "https://tlstudio.cn/#/p/browser", "notes": notes}
     req = urllib.request.Request(
         API + "/admin",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -276,7 +276,7 @@ def clear_upcoming(dry: bool) -> None:
 
 def push_manifest(version: str, url: str, notes: str, dry: bool) -> None:
     path = "version.json"
-    manifest = {"version": version, "url": url, "page": "https://tlstudio.cn/llq.html",
+    manifest = {"version": version, "url": url, "page": "https://tlstudio.cn/#/p/browser",
                 "notes": notes, "publishedAt": time.strftime("%Y-%m-%d")}
     local = os.path.join(ROOT, path)
     if not dry:
@@ -314,7 +314,6 @@ def verify(version: str, url: str) -> int:
     targets = [
         ("更新清单(API)", API + "/tlbrowser/version.json", False),
         ("更新清单(备)", "https://raw.githubusercontent.com/%s/main/version.json" % REPO, False),
-        ("官网下载页", "https://tlstudio.cn/llq.html", False),
         ("exe 直链", url, True),
     ]
     for name, u, head in targets:
@@ -335,6 +334,28 @@ def verify(version: str, url: str) -> int:
         except Exception as e:
             log("      [ERR] %-14s %s" % (name, e))
             bad += 1
+
+    # 官网下载页已合并进仓库根 index.html（llq.html / llq/ 全废，查它必 404）。
+    # 这里改成拉首页正文，断言三件事：版本号是这一版、直链是 R2、没有蓝奏云残留。
+    try:
+        page = "https://tlstudio.cn/?cb=%d" % int(time.time())
+        req = urllib.request.Request(page, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            txt = r.read().decode("utf-8", "replace")
+            status = r.status
+        has_ver = ("v" + version) in txt
+        has_r2 = ("/dl/free/TLBrowser-v%s.exe" % version) in txt
+        has_lz = "lanzoul" in txt
+        if has_ver and has_r2 and not has_lz:
+            log("      [OK ] %-14s %s 版本=v%s R2直链=有 蓝奏云=无"
+                % ("官网下载页", status, version))
+        else:
+            log("      [ERR] %-14s 版本=v%s:%s R2直链:%s 蓝奏云残留:%s"
+                % ("官网下载页", version, has_ver, has_r2, has_lz))
+            bad += 1
+    except Exception as e:
+        log("      [ERR] %-14s %s" % ("官网下载页", e))
+        bad += 1
     return bad
 
 
